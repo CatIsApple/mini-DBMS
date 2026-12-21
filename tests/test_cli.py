@@ -1,5 +1,6 @@
 """Exercise file and standard-input bytes through the Python CLI."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -41,3 +42,18 @@ class CliTests(unittest.TestCase):
             self.assertIn(b"22021", result.stderr)
             with Engine(temporary) as engine:
                 self.assertEqual(engine.execute(parse_sql("SELECT id FROM users")[0]).rows, [])
+
+    def test_closed_output_pipe_during_select(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reader, writer = os.pipe()
+            os.close(reader)
+            with os.fdopen(writer, "wb") as output:
+                # Unbuffered output fails inside the SELECT callback, before flush().
+                result = subprocess.run(
+                    [sys.executable, "-u", "-m", "datom", "--data", temporary,
+                     "-c", "SELECT * FROM users"],
+                    stdout=output, stderr=subprocess.PIPE, timeout=10,
+                    cwd=Path(__file__).resolve().parents[1],
+                )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stderr, b"")
