@@ -204,6 +204,20 @@ class EngineTest(unittest.TestCase):
             self.assertEqual(self.sql(engine, "select name from users where id=2").rows,
                              [["second"]])
 
+    def test_select_distinguishes_table_reads_from_sink_errors(self):
+        engine = self.open_engine()
+        self.sql(engine, "insert into users values ('first','a')")
+        for query in ("select * from users", "select * from users where id=1"):
+            with self.subTest(query=query):
+                with patch("datom.engine.os.pread", side_effect=OSError(errno.EIO, "read failed")):
+                    self.assert_code("58030", lambda: self.sql(engine, query))
+
+                def fail_output(_row):
+                    raise OSError(errno.ENOSPC, "output full")
+
+                with self.assertRaisesRegex(OSError, "output full"):
+                    self.sql(engine, query, ResultSink(lambda _: None, fail_output))
+
     def test_partial_write_failure_rolls_back_whole_batch(self):
         engine = self.open_engine()
         self.sql(engine, "insert into users values ('kept','a')")

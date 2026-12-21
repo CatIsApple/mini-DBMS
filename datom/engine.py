@@ -111,6 +111,9 @@ def _read_exact(fd: int, offset: int, size: int) -> bytes:
             part = os.pread(fd, remaining, offset)
         except InterruptedError:
             continue
+        except OSError as error:
+            # SELECT also calls external result sinks; only reads are table I/O.
+            raise _io_error("table I/O", error) from error
         if not part:
             _corrupt(offset)
         parts.append(part)
@@ -448,12 +451,13 @@ class Engine:
                 raise DbError("42P01", f"unknown table: {statement.table}")
             table = self._tables[statement.table]
             if statement.kind == "insert":
-                return table.insert(statement)
+                try:
+                    return table.insert(statement)
+                except OSError as error:
+                    raise _io_error("table I/O", error) from error
             if statement.kind == "select":
                 return table.select(statement, sink)
             raise DbError("0A000", f"unsupported statement kind: {statement.kind}")
-        except OSError as error:
-            raise _io_error("table I/O", error) from error
         finally:
             with self._condition:
                 self._active -= 1
